@@ -14,7 +14,7 @@ from hoshino.typing import CQEvent, HoshinoBot
 from hoshino.util import FreqLimiter
 from .setting import db_config, mzq_config
 from .database.migrate import migrate_arena_to_pgsql
-from .database.sqla import arena_sqla
+from .database.sqla import arena_sqla, pcr_sqla
 from .utils.arena import ArenaQuery
 from .draw import render_atk_def_teams, render_matrix
 from .query.mzq import mzq_query
@@ -272,3 +272,8 @@ async def _update_dic(bot, ev):
 async def _update_dic_cron():
     with contextlib.suppress(Exception):
         await update_dic()
+
+
+@sv.scheduled_job("cron", minute=0, timezone="UTC")
+async def _refresh_arena_units():
+    await pcr_sqla.get_all_units()

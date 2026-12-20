@@ -4,8 +4,9 @@ import types
 from pathlib import Path
 from typing import List, Optional, Type
 
-from sqlalchemy import func, insert, select, text
+from sqlalchemy import MetaData, func, insert, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.schema import CreateIndex
 
 _PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 _DATABASE_ROOT = Path(__file__).resolve().parent
@@ -152,7 +153,42 @@ async def migrate_arena_to_pgsql(sqlite_url: str, pgsql_url: str) -> bool:
         await dst_engine.dispose()
 
 
+async def ensure_arena_query_indexes(url: str) -> None:
+    """为现有竞技场库补建作业网查询索引。"""
+    engine = create_async_engine(url)
+    try:
+        async with engine.connect() as conn:
+            is_pg = conn.dialect.name == "postgresql"
+            if is_pg:
+                conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
+
+            metadata = MetaData()
+            for model in (PcrfansCache, PcrfansDetail):
+                table = model.__table__.to_metadata(metadata)
+                for index in table.indexes:
+                    if is_pg:
+                        valid = await conn.scalar(
+                            text(
+                                "SELECT indisvalid FROM pg_catalog.pg_index "
+                                "WHERE indexrelid = to_regclass(:index_name)"
+                            ),
+                            {"index_name": index.name},
+                        )
+                        if valid is False:
+                            raise RuntimeError(
+                                f"索引 {index.name} 状态无效，请由数据库管理员检查后重试"
+                            )
+                        index.dialect_options["postgresql"]["concurrently"] = True
+
+                    await conn.execute(CreateIndex(index, if_not_exists=True))
+                    logger.info("作业网查询索引就绪：%s", index.name)
+            await conn.commit()
+    finally:
+        await engine.dispose()
+
+
 if __name__ == "__main__":
+    import argparse
     import asyncio
 
     if __package__ in (None, ""):
@@ -162,4 +198,12 @@ if __name__ == "__main__":
         from ..setting import db_config
 
     logging.basicConfig(level=logging.INFO)
-    asyncio.run(migrate_arena_to_pgsql(db_config.arena_url, db_config.arena_pgsql_url))
+    parser = argparse.ArgumentParser(description="竞技场数据库维护")
+    parser.add_argument(
+        "--query-indexes", action="store_true", help="为当前竞技场数据库补建作业网查询索引"
+    )
+    args = parser.parse_args()
+    if args.query_indexes:
+        asyncio.run(ensure_arena_query_indexes(db_config.effective_arena_url))
+    else:
+        asyncio.run(migrate_arena_to_pgsql(db_config.arena_url, db_config.arena_pgsql_url))

@@ -55,7 +55,8 @@ python -m pip install -r requirements.txt
   "mzq": {
     "api": ["http://127.0.0.1:8888"],
     "client_key": "",
-    "timeout": 10
+    "timeout": 10,
+    "cache_ttl_hours": 168
   },
   "database": {
     "use_pgsql": false,
@@ -68,6 +69,7 @@ python -m pip install -r requirements.txt
 - `mzq.api`：自己部署或申请到的摸轴器服务根地址，支持填写多个地址并依次重试。示例中的本机地址需要你自行部署服务后才能使用。
 - `mzq.client_key`：服务端需要鉴权时填写，通过 `X-Client-Key` 请求头发送。
 - `mzq.timeout`：每组请求的基础超时时间（秒），批量请求按组数放大。
+- `mzq.cache_ttl_hours` 设置竞技场模拟结果的有效小时数，默认 168 小时（7 天）。过期结果从推荐中剔除，旧阵容仍可用于重新模拟。
 
 插件另外需要公主连结的 SQLite 游戏数据库，默认读取 `resources/data/pcr_data.db`。请自行准备与所用版本匹配、至少包含 `unit_data`、`unit_talent` 表的数据库；本仓库不附带游戏数据库。
 
@@ -115,6 +117,12 @@ python database/migrate.py
 ```
 
 迁移会按表分批复制，目标表已有数据时会跳过该表，不会合并或覆盖。完成后将 `migrate_to_pgsql` 改回 `false`；迁移失败时请查看日志并检查目标库是否已有部分数据，再决定如何处理。
+
+新建竞技场库时会创建作业网查询索引。给已有库补建索引时，在插件目录运行以下命令。命令读取当前 `config.json` 选中的竞技场库，支持重复运行。PostgreSQL 使用并发建索引，SQLite 建索引期间需要写锁。
+
+```bash
+python database/migrate.py --query-indexes
+```
 
 ### 4. 启用插件
 

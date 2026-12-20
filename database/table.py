@@ -57,6 +57,7 @@ class CommentSetting(ArenaModel, table=True):
 
 class PcrfansCache(ArenaModel, table=True):
     __tablename__ = "huannai_arena_pcrfans_cache"
+    __table_args__ = (Index("ix_pcrfans_cache_enemies_region", "enemies", "region"),)
     id: int = Field(primary_key=True)
     enemies: str
     region: int
@@ -73,6 +74,7 @@ class PcrfansCacheData(ArenaModel, table=True):
 
 class PcrfansDetail(ArenaModel, table=True):
     __tablename__ = "huannai_arena_pcrfans_detail"
+    __table_args__ = (Index("ix_pcrfans_detail_unit_id", "unit", "id"),)
     id: int = Field(primary_key=True)
     unit: int = Field(primary_key=True)
 

@@ -17,43 +17,43 @@ class DefaultProgressionConfig:
     talent_skill_level = 1000
 
     talent_skill_node_levels = {638: 5}
-    master_skill_node_levels = {100: 1}
+    master_skill_node_levels = {108: 1}
 
     @property
     def role_mastery(self) -> Dict[int, List[int]]:
         return {
-            10101: [5,2],
-            10102: [5,2],
-            10103: [5,2],
-            10104: [5,2],
-            10201: [5,2],
-            10202: [5,2],
-            10203: [5,2],
-            10204: [5,2],
-            10301: [5,2],
-            10302: [5,2],
-            10303: [5,2],
-            10304: [5,2],
-            10401: [5,2],
-            10402: [5,2],
-            10403: [5,2],
-            10404: [5,2],
-            10501: [5,2],
-            10502: [5,2],
-            10503: [5,2],
-            10504: [5,2],
-            10601: [5,2],
-            10602: [5,2],
-            10603: [5,2],
-            10604: [5,2],
-            10701: [5,2],
-            10702: [5,2],
-            10703: [5,2],
-            10704: [5,2],
-            10801: [5,2],
-            10802: [5,2],
-            10803: [5,2],
-            10804: [5,2],
+            10101: [5, 5],
+            10102: [5, 5],
+            10103: [5, 5],
+            10104: [5, 5],
+            10201: [5, 5],
+            10202: [5, 5],
+            10203: [5, 5],
+            10204: [5, 5],
+            10301: [5, 5],
+            10302: [5, 5],
+            10303: [5, 5],
+            10304: [5, 5],
+            10401: [5, 5],
+            10402: [5, 5],
+            10403: [5, 5],
+            10404: [5, 5],
+            10501: [5, 5],
+            10502: [5, 5],
+            10503: [5, 5],
+            10504: [5, 5],
+            10601: [5, 5],
+            10602: [5, 5],
+            10603: [5, 5],
+            10604: [5, 5],
+            10701: [5, 5],
+            10702: [5, 5],
+            10703: [5, 5],
+            10704: [5, 5],
+            10801: [5, 5],
+            10802: [5, 5],
+            10803: [5, 5],
+            10804: [5, 5],
         }
 
     @property
@@ -71,6 +71,7 @@ class DefaultProgressionConfig:
 class MzqConfig:
     api = []  # 在 config.json 中填写自己部署或申请到的摸轴器 API 地址
     timeout = 10  # 请求超时时间，单位秒
+    cache_ttl_hours = 168  # 竞技场模拟结果有效期，单位小时
     poll_interval = 1.0  # 轮询间隔时间，单位秒
     max_wait = 120  # 最大等待时间，单位秒
     client_key = ""  # 可选的客户端密钥，在 config.json 中配置
@@ -114,9 +115,12 @@ def load_local_config(path: Path) -> None:
             raise ValueError(f"config.json 配置分组无效：{section}")
         target = targets[section]
         for name, value in values.items():
-            if name.startswith("_") or name not in vars(type(target)) or isinstance(
-                vars(type(target))[name], property
-            ) or callable(vars(type(target))[name]):
+            if (
+                name.startswith("_")
+                or name not in vars(type(target))
+                or isinstance(vars(type(target))[name], property)
+                or callable(vars(type(target))[name])
+            ):
                 raise ValueError(f"config.json 配置项无效：{section}.{name}")
             setattr(target, name, value)
 
