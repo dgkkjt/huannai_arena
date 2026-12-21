@@ -41,4 +41,4 @@ def get_hash_arr(image: Image.Image, hash_size=16):
 
 def calc_distance(arr1: np.ndarray, arr2: np.ndarray) -> int:
     """计算两张图片的感知哈希距离"""
-    return sum(sum(abs(arr1 - arr2)))
+    return int(np.abs(arr1 - arr2).sum())

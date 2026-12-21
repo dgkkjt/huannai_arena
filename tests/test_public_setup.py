@@ -59,7 +59,9 @@ class PublicSetupTests(unittest.TestCase):
 
     def test_clean_install_defaults_to_sqlite_without_api_credentials(self):
         settings = self.load_settings()
-        self.assertEqual(settings.mzq_config.api, [])
+        self.assertEqual(settings.mzq_config.api, ["http://localhost:8080"])
+        self.assertEqual(settings.mzq_config.cache_ttl_hours, 168)
+        self.assertTrue(settings.db_config.pcr_auto_update)
         self.assertEqual(settings.mzq_config.client_key, "")
         self.assertFalse(settings.db_config.use_pgsql)
         self.assertEqual(settings.db_config.arena_pgsql_url, "")
@@ -70,7 +72,11 @@ class PublicSetupTests(unittest.TestCase):
 
     def test_local_config_overrides_api_and_postgresql_selection(self):
         config = {
-            "mzq": {"api": ["http://127.0.0.1:8888"], "client_key": "test-only"},
+            "mzq": {
+                "api": ["http://127.0.0.1:8888"],
+                "client_key": "test-only",
+                "cache_ttl_hours": 24,
+            },
             "database": {
                 "use_pgsql": True,
                 "arena_pgsql_url": "postgresql+asyncpg://localhost/test_only",
@@ -80,6 +86,7 @@ class PublicSetupTests(unittest.TestCase):
         (self.root / "config.json").write_text(json.dumps(config), encoding="utf-8")
         settings = self.load_settings()
         self.assertEqual(settings.mzq_config.client_key, "test-only")
+        self.assertEqual(settings.mzq_config.cache_ttl_hours, 24)
         self.assertEqual(settings.db_config.arena_pool_size, 4)
         self.assertEqual(
             settings.db_config.effective_arena_url,

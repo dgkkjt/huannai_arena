@@ -1,13 +1,16 @@
-from typing import Tuple
+import asyncio
+from typing import Optional, Tuple
 import cv2
 import numpy as np
 from PIL import Image, ImageColor, ImageDraw
 
 
 from ..utils.tool import outp_b64, short_id_to_long
-from .tool import crop_image, calc_distance
+from .tool import crop_image
 from hoshino.modules.priconne import chara
 from .dic import data_processed, get_hash_arr
+
+HashIndex = Tuple[Tuple[int, ...], np.ndarray]
 
 
 def identify_square_regions(img: Image.Image, mode: int):
@@ -90,22 +93,22 @@ def identify_square_regions(img: Image.Image, mode: int):
             return [x[1] for x in icon], []
 
 
-def recognize_unit(img2: Image.Image) -> Tuple[int, int, str, int]:
+def recognize_unit(
+    img2: Image.Image, hash_index: Optional[HashIndex] = None
+) -> Tuple[int, int, str, int]:
     img2 = img2.convert("RGB").resize((128, 128), Image.Resampling.LANCZOS)
     img3 = np.array(img2)
     img4 = img3[25:96, 8:97, :]
     img4 = Image.fromarray(img4)
-    dic = {}
-
-    for uid in data_processed:
-        dic[uid] = calc_distance(data_processed[uid], get_hash_arr(img4))
-
-    lis = list(sorted(dic.items(), key=lambda x: abs(x[1])))
-
-    similarity = int(lis[0][1])
+    if hash_index is None:
+        hash_index = (tuple(data_processed), np.stack(tuple(data_processed.values())))
+    unit_ids, hashes = hash_index
+    distances = np.count_nonzero(hashes != get_hash_arr(img4), axis=(1, 2))
+    best = int(distances.argmin())
+    similarity = int(distances[best])
     if similarity > 90:  # 没一个相似的
         return 0, 0, "Unknown", 100 - similarity
-    uid_6 = int(lis[0][0])
+    uid_6 = int(unit_ids[best])
     uid = uid_6 // 100
 
     return uid_6, uid, chara.fromid(uid).name, 100 - similarity
@@ -118,6 +121,8 @@ async def extract_position(img: Image.Image) -> Tuple[list, str]:
     """
     if not data_processed:
         raise ValueError("识别卡池尚未生成，请先发送“竞技场更新卡池”")
+    hash_index = (tuple(data_processed), np.stack(tuple(data_processed.values())))
+    loop = asyncio.get_running_loop()
     img = img.convert("RGBA")
     im_grey = img
     actual_img = img
@@ -137,7 +142,9 @@ async def extract_position(img: Image.Image) -> Tuple[list, str]:
         bo = False
         cnt += 1
         # 获取当前图像中的正方形区域
-        border, otherborder = identify_square_regions(im_grey, 2)
+        border, otherborder = await loop.run_in_executor(
+            None, identify_square_regions, im_grey, 2
+        )
         if len(border) == 0:  # 如果莫得 说明需要翻转图像的黑白
             bo = True
         else:
@@ -201,7 +208,9 @@ async def extract_position(img: Image.Image) -> Tuple[list, str]:
                         # 看看rec能不能被识别出来
                         x, y, w, h = rec
                         cropped = img.crop([x + 2, y + 2, x + w - 2, y + h - 2])
-                        uid_6, unit_id, unit_name, similarity = recognize_unit(cropped)
+                        uid_6, unit_id, unit_name, similarity = recognize_unit(
+                            cropped, hash_index
+                        )
                         # print(uid_6, unit_id, unit_name, similarity)  # 0 0 Unknown -1~-5
                         if unit_id == 0:
                             highlight(rec, "black")
@@ -267,10 +276,16 @@ async def extract_position(img: Image.Image) -> Tuple[list, str]:
                     Image.Resampling.LANCZOS,
                 )
 
-                return arr_id, f"{outp_b64(outpImg)}\n{outp_b64(compare_img)}"
+                marked, compared = await asyncio.gather(
+                    loop.run_in_executor(None, outp_b64, outpImg),
+                    loop.run_in_executor(None, outp_b64, compare_img),
+                )
+                return arr_id, f"{marked}\n{compared}"
 
         # 获取图片中最大的长方形区域
-        im_grey, border = identify_square_regions(im_grey, 1)
+        im_grey, border = await loop.run_in_executor(
+            None, identify_square_regions, im_grey, 1
+        )
         if cnt == 1 or bo:  # 如果是第一次裁剪，或者识别不到正方形区域，反色
             im_grey = im_grey.point(lambda x: 0 if x > 128 else 255)
         img = await crop_image(img, border)  # 将原始img也裁剪，和im_grey同步

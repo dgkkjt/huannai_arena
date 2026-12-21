@@ -11,14 +11,9 @@ https://github.com/SonderXiaoming/huannai_arena
 
 **本插件和普通的 `arena` 插件冲突，请勿同时启用。** `怎么拆`、`jjc`、图片查询、`竞技场更新卡池` 等指令有重叠，同时加载可能重复回复或互相干扰。部署前请关闭原来的竞技场查询插件，包括 Hoshino 自带或改版的 `priconne/arena`、独立的 `arena` 等；如果它是被其他模块导入的，也要关闭对应的加载入口。
 
-**本插件依赖摸轴器的模拟对战 API，下载插件后还需要配置服务端。** 摸轴器目前还没有开源，但即将开源。之前一直没有开源这个插件，也是因为摸轴器没开源，插件给了大家也用不了；现在摸轴器即将开源，于是也就一起开源了。
+**本插件依赖摸轴器的模拟对战 API，下载插件后还需要配置服务端。**
 
-目前如果是**非盈利、小规模 bot**，可以找我申请 API：
-
-- QQ：**1316864423**
-- 或者在 Hoshino 群找一个叫**雨中流浪汉**的。
-
-**摸轴器后续开源后，请自行部署服务端。** 本仓库不包含摸轴器服务端，也不附带公共 API 地址或密钥。
+**摸轴器已公开源码，请自行部署 [PCRCalculator](https://github.com/cc004/PCRCalculator) 服务端。** 本仓库不包含摸轴器服务端，也不附带公共 API 地址或密钥。
 
 ## 原理与功能
 
@@ -36,10 +31,10 @@ https://github.com/SonderXiaoming/huannai_arena
 
 ### 1. 下载插件、安装依赖
 
-需要已有可用的 HoshinoBot / NoneBot 1 环境，Python 3.10 及以上。在 `HoshinoBot/hoshino/modules` 目录执行：
+需要已有可用的 HoshinoBot / NoneBot 1 环境，本分支支持 Python 3.8。在 `HoshinoBot/hoshino/modules` 目录执行：
 
 ```bash
-git clone https://github.com/SonderXiaoming/huannai_arena.git
+git clone --branch codex/3.8 https://github.com/dgkkjt/huannai_arena.git
 cd huannai_arena
 python -m pip install -r requirements.txt
 ```
@@ -50,6 +45,34 @@ python -m pip install -r requirements.txt
 
 ### 2. 配置摸轴器和游戏数据库
 
+#### 部署摸轴器服务端
+
+Linux x86_64 可直接使用 [PCRCalculator Releases](https://github.com/cc004/PCRCalculator/releases) 提供的 `PCRCalculator-<版本>-server-linux.zip` 服务端发布包。以下以 v2.11.1 和端口 8888 为例，在部署摸轴器的目录执行：
+
+```bash
+curl -fLO https://github.com/cc004/PCRCalculator/releases/download/v2.11.1/PCRCalculator-2.11.1-server-linux.zip
+unzip PCRCalculator-2.11.1-server-linux.zip -d mzq
+cd mzq/publish
+chmod +x PCRCalculatorServer
+./PCRCalculatorServer --server --host 127.0.0.1 --port 8888
+```
+
+如果使用 Windows，或者需要从源码构建服务端，请先安装 .NET 8 SDK，然后执行：
+
+```bash
+git clone --depth 1 --branch v2.11.1 https://github.com/cc004/PCRCalculator.git
+cd PCRCalculator
+dotnet publish PCRCalculatorServer/PCRCalculatorServer.csproj -c Release -o ./server
+cd server
+dotnet PCRCalculatorServer.dll --server --host 127.0.0.1 --port 8888
+```
+
+启动后等待服务端完成游戏数据及资源初始化。请选用和插件对应区服及游戏版本的摸轴器数据，并保留发布目录中的配套资源。上述命令通过 `--port` 将 HTTP 端口设为 8888。摸轴器原本默认监听 8080；如果与机器人分开部署，可将 `--host` 改为 `0.0.0.0`，并通过内网或防火墙控制访问范围。数据版本、缓存目录及更多启动参数参见 [PCRCalculatorServer API 文档](https://github.com/cc004/PCRCalculator/blob/master/PCRCalculatorServer/API.md)。
+
+摸轴器采用非商业用途及源码共享许可证。部署和提供服务时请遵循上游 [许可条款](https://github.com/cc004/PCRCalculator/blob/master/LICENSE)。
+
+#### 配置本插件
+
 复制 `config.example.json` 为 `config.json`，然后填写：
 
 ```json
@@ -57,7 +80,8 @@ python -m pip install -r requirements.txt
   "mzq": {
     "api": ["http://127.0.0.1:8888"],
     "client_key": "",
-    "timeout": 10
+    "timeout": 10,
+    "cache_ttl_hours": 168
   },
   "database": {
     "use_pgsql": false,
@@ -67,9 +91,10 @@ python -m pip install -r requirements.txt
 }
 ```
 
-- `mzq.api`：自己部署或申请到的摸轴器服务根地址，支持填写多个地址并依次重试。示例中的本机地址需要你自行部署服务后才能使用。
-- `mzq.client_key`：服务端需要鉴权时填写，通过 `X-Client-Key` 请求头发送。
+- `mzq.api`：摸轴器服务根地址，默认是 `http://localhost:8080`。使用上述命令在本机部署时填 `http://127.0.0.1:8888`；异机部署时改为机器人能够访问的服务端地址。插件会自动拼接 `/simulate`，支持填写多个地址并依次重试。
+- `mzq.client_key`：原版 PCRCalculatorServer 默认没有身份认证，此项留空。如果部署网关要求使用 `X-Client-Key` 请求头鉴权，再填写对应密钥。
 - `mzq.timeout`：每组请求的基础超时时间（秒），批量请求按组数放大。
+- `mzq.cache_ttl_hours` 设置竞技场模拟结果的有效小时数，默认 168 小时（7 天）。过期结果从推荐中剔除，旧阵容仍可用于重新模拟。
 
 插件会自动下载公主连结国服 SQLite 游戏数据库，首次启动时保存为 `resources/data/pcr_cn.db`。启动时和每天 11:45 下载最新数据库，成功后自动刷新角色数据和图片识别卡池；也可发送 `竞技场更新数据库` 立即更新。定时时间以机器人进程配置为准。
 
@@ -128,6 +153,12 @@ python database/migrate.py
 
 迁移会按表分批复制，目标表已有数据时会跳过该表，不会合并或覆盖。完成后将 `migrate_to_pgsql` 改回 `false`；迁移失败时请查看日志并检查目标库是否已有部分数据，再决定如何处理。
 
+新建竞技场库时会创建作业网查询索引。给已有库补建索引时，在插件目录运行以下命令。命令读取当前 `config.json` 选中的竞技场库，支持重复运行。PostgreSQL 使用并发建索引，SQLite 建索引期间需要写锁。
+
+```bash
+python database/migrate.py --query-indexes
+```
+
 ### 4. 启用插件
 
 在 Hoshino 配置文件（通常是 `hoshino/config/__bot__.py` 或 `hoshino/config/bot.py`）的 `MODULES_ON` 中加入：
@@ -136,7 +167,7 @@ python database/migrate.py
 "huannai_arena",
 ```
 
-再次确认已关闭普通 `arena`，然后重启 HoshinoBot。首次使用图片查询前发送 `竞技场更新卡池`，根据本机的角色头像生成识别库；之后每天 03:21 定时更新，时间以机器人进程配置为准。
+再次确认已关闭普通 `arena`，然后重启 HoshinoBot。可以发送 `竞技场模拟练度` 检查摸轴器是否能够正常连接并返回练度信息。首次使用图片查询前发送 `竞技场更新卡池`，根据本机的角色头像生成识别库；之后每天 03:21 定时更新，时间以机器人进程配置为准。
 
 ## 指令
 
@@ -185,6 +216,6 @@ python -m unittest discover -s tests -v
 - [HoshinoBot](https://github.com/Ice-Cirno/HoshinoBot)：机器人框架、角色解析与资源支持。
 - [pcrdfans](https://www.pcrdfans.com/)：竞技场作业查询。
 - Hoshino 的 arena 与图片查询改版：查询交互、头像识别及渲染参考。
-- 摸轴器：模拟对战服务端，当前尚未开源，开源后请自行部署。
+- [PCRCalculator（摸轴器）](https://github.com/cc004/PCRCalculator)：模拟对战服务端及战斗计算代码。
 
 代码沿用 HoshinoBot 的 GPL-3.0 许可证；字体与图片资源说明见 [NOTICE.md](NOTICE.md)。

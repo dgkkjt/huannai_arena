@@ -324,3 +324,8 @@ async def _update_dic(bot, ev):
 async def _update_dic_cron():
     with contextlib.suppress(Exception):
         await update_dic()
+
+
+@sv.scheduled_job("cron", minute=0, timezone="UTC")
+async def _refresh_arena_units():
+    await pcr_sqla.get_all_units()

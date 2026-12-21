@@ -1,6 +1,8 @@
+import asyncio
 from datetime import datetime
-import math
-from typing import List, Optional
+from functools import lru_cache
+from textwrap import wrap
+from typing import Dict, List, Optional, Tuple
 
 from PIL import Image, ImageDraw
 from hoshino.modules.priconne import chara
@@ -25,6 +27,19 @@ from math import ceil
 from ..database.sqla import pcr_sqla
 
 BODY_HEIGHT = 139
+Icons = Dict[Tuple[int, int], Image.Image]
+
+
+async def _render_icon(unit: int, size: int, icons: Icons) -> Image.Image:
+    key = (long_id_to_short(unit), size)
+    if key not in icons:
+        icons[key] = await chara.fromid(key[0]).render_icon(size)
+    return icons[key]
+
+
+@lru_cache(maxsize=32)
+def _render_talent_icon(talent: int, size: int) -> Image.Image:
+    return TalentType.get(talent).icon.resize((size, size))
 
 
 def generate_canvas(entries_num: int, per_entry_height: int = 69) -> Image.Image:
@@ -68,17 +83,18 @@ async def draw_units(
     icon_size: int = 64,
     gap: int = 5,
     vertical: bool = False,
+    *,
+    icons: Optional[Icons] = None,
 ):
+    if icons is None:
+        icons = {}
     for j, c in enumerate(pcr_sqla.deck_sort_unit(units)[::-1]):
         x1 = start_x + (0 if vertical else j * (icon_size + gap))
         y1 = start_y + (j * (icon_size + gap) if vertical else 0)
-        char = chara.fromid(long_id_to_short(c))
-        icon = await char.render_icon(icon_size)
+        icon = await _render_icon(c, icon_size, icons)
         im.paste(icon, (x1, y1, x1 + icon_size, y1 + icon_size), icon)
         if talent := pcr_sqla.get_unit_talent(c):
-            talent_icon = TalentType.get(talent).icon.resize(
-                (math.ceil(icon_size / 3), math.ceil(icon_size / 3))
-            )
+            talent_icon = _render_talent_icon(talent, ceil(icon_size / 3))
             im.paste(
                 talent_icon,
                 (
@@ -91,25 +107,80 @@ async def draw_units(
 
 async def render_atk_def_teams(
     results: List[ArenaQueryRecord], border_pix=30
+) -> str:
+    image = await render_atk_def_teams_image(results, border_pix)
+    return await asyncio.get_running_loop().run_in_executor(None, outp_b64, image)
+
+
+async def render_atk_def_teams_image(
+    results: List[ArenaQueryRecord],
+    border_pix: int = 30,
+    *,
+    defences: Optional[List[List[int]]] = None,
+    defence_name: str = "",
+    defence_rank: int = 0,
+    note: str = "",
 ) -> Image.Image:
-    """
-    entries = [ {'atk': [int], 'up': int, 'down': int } ]
-    """
-    if results[-1].type == ArenaRecordType.placehodlder:
+    if results and results[-1].type == ArenaRecordType.placehodlder:
         results = results[:-1]
-    n = len(results)
+    defences = defences or []
     icon_size = 64
+    row_height = icon_size + 5
     small_icon_size = 32
-    _im = generate_canvas(n)
-    # font = ImageFont.truetype(str(working_dir / 'resources' / 'wqy.ttf'), 14)
+    heading = "  ".join(
+        part
+        for part in (
+            f"防守方 {defence_name}" if defence_name else "",
+            f"排名 {defence_rank}" if defence_rank else "",
+        )
+        if part
+    )
+    heading_rows = int(bool(heading))
+    note_width = max(1, (im_head.width - 2 * border_pix) // font.size)
+    note_lines = [line for part in note.splitlines() for line in wrap(part, note_width)]
+    note_line_height = font.size + 4
+    note_rows = (
+        ceil((len(note_lines) * note_line_height + 4) / row_height) if note_lines else 0
+    )
+    note_start = heading_rows + len(defences)
+    attack_start = note_start + note_rows
+    _im = generate_canvas(attack_start + len(results))
     draw = ImageDraw.Draw(_im)
-    await pcr_sqla.get_all_units()
-    for i, result in enumerate(results):
+    icons: Icons = {}
+
+    visible_units = {unit for team in defences for unit in team}
+    visible_units.update(
+        unit for result in results if result.solution for unit in result.solution.atk
+    )
+    if visible_units:
+        await pcr_sqla.get_all_units(visible_units)
+    if heading:
+        draw.text((border_pix, border_pix + 22), heading, (0, 0, 0, 255), font)
+    for i, team in enumerate(defences):
+        y1 = (i + heading_rows) * row_height + border_pix
+        label = "防守阵容" if len(defences) == 1 else f"防守第{i + 1}队"
+        if team:
+            await draw_units(_im, team, border_pix, y1, icon_size, gap=0, icons=icons)
+        else:
+            label += "（阵容隐藏）"
+        draw.text((5 * icon_size + 32, y1 + 22), label, (0, 0, 0, 255), font)
+    note_top = note_start * row_height + border_pix
+    for i, line in enumerate(note_lines):
+        draw.text(
+            (border_pix, note_top + 8 + i * note_line_height),
+            line,
+            (0, 0, 0, 255),
+            font,
+        )
+
+    for i, result in enumerate(results, start=attack_start):
         if result.type == ArenaRecordType.placehodlder:
             continue
 
-        y1 = (i * (icon_size + 5)) + border_pix
-        await draw_units(_im, result.solution.atk, border_pix, y1, icon_size, gap=0)
+        y1 = i * row_height + border_pix
+        await draw_units(
+            _im, result.solution.atk, border_pix, y1, icon_size, gap=0, icons=icons
+        )
 
         x1 = 5 * icon_size + 10
         if result.type in (
@@ -147,13 +218,11 @@ async def render_atk_def_teams(
         ):
             orginal, replace = list(result.replace.items())[0]
             draw.text((x1 + 22, y1 - 3), "近似解", (0, 0, 0, 255), font)
-            chara_1 = chara.fromid(long_id_to_short(orginal))
-            icon_1 = await chara_1.render_icon(small_icon_size)
+            icon_1 = await _render_icon(orginal, small_icon_size, icons)
             _im.paste(icon_1, (x1 + 22, y1 + 26), icon_1)
             draw.text((x1 + 55, y1 + 32), "→", (0, 0, 0, 255), font)
 
-            chara_2 = chara.fromid(long_id_to_short(replace))
-            icon_2 = await chara_2.render_icon(small_icon_size)
+            icon_2 = await _render_icon(replace, small_icon_size, icons)
             _im.paste(icon_2, (x1 + 72, y1 + 26), icon_2)
         elif result.type in (
             ArenaRecordType.pcrfans_often_used,
@@ -198,7 +267,7 @@ async def render_atk_def_teams(
                 font,
             )
 
-    return outp_b64(_im)
+    return _im
 
 
 async def render_matrix(
@@ -208,6 +277,7 @@ async def render_matrix(
 ) -> str:
     """渲染竞技场矩阵图：行=进攻队，列=防守队，单元格为胜率。"""
     n_atk = len(atk_teams)
+    icons: Icons = {}
 
     icon_size = 42
     gap = 5
@@ -256,6 +326,7 @@ async def render_matrix(
             icon_size,
             gap,
             vertical=True,
+            icons=icons,
         )
 
     band_atk = (
@@ -276,6 +347,7 @@ async def render_matrix(
             row_y0 + (cell - icon_size) // 2,
             icon_size,
             gap,
+            icons=icons,
         )
 
     mx0 = origin_x + corner
@@ -312,4 +384,4 @@ async def render_matrix(
             cy = (y0 + y1 - th) // 2 - bbox[1]
             draw.text((cx, cy), text, fill=tcol, font=big_font)
 
-    return outp_b64(img)
+    return await asyncio.get_running_loop().run_in_executor(None, outp_b64, img)
