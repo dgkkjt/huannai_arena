@@ -84,29 +84,28 @@ class Query:
     ) -> List[Optional[MzqBattleResult]]:
         """每个队伍组合模拟N次，统计胜率"""
 
-        # 构建请求列表，每个队伍组合一个请求，使用 RepeatCount 指定重复次数
+        matchups = list(zip(user_ids, enemy_ids))
+        progression = mzq_config.default_progression
+        request_defaults = BattleRequestDTO(
+            PlayerList=[],
+            ToMaxUnitAttr=True,
+            IsGuildBattle=False,
+            RepeatCount=simulations_per_team,
+            TalentSkillLevels=progression.talent_skill_levels,
+            TalentSkillNodeLevels=progression.talent_skill_node_levels,
+            MasterSkillNodeLevels=progression.master_skill_node_levels,
+            RoleMastery=progression.role_mastery,
+        ).dict()
+        unit_ids = {unit for matchup in matchups for team in matchup for unit in team}
+        units = {unit: UnitDTO(unitId=unit).dict() for unit in unit_ids}
         all_requests = [
-            BattleRequestDTO(
-                PlayerList=[UnitDTO(unitId=uid) for uid in user_team],
-                EnemyList=[UnitDTO(unitId=eid) for eid in enemy_team],
-                GuildEnemyList=[],
-                UBExecTimeList=[],
-                SemanUBExecTimeList=[],
-                ToMaxUnitAttr=True,
-                IsAutoMode=True,
-                IsSetMode=False,
-                IsSemanMode=False,
-                IsGuildBattle=False,
-                Settings=GuildRandomDataDTO(),
-                RepeatCount=simulations_per_team,
-                TalentSkillLevels=mzq_config.default_progression.talent_skill_levels,
-                TalentSkillNodeLevels=mzq_config.default_progression.talent_skill_node_levels,
-                MasterSkillNodeLevels=mzq_config.default_progression.master_skill_node_levels,
-                RoleMastery=mzq_config.default_progression.role_mastery,
-            ).dict()
-            for user_team, enemy_team in zip(user_ids, enemy_ids)
+            {
+                **request_defaults,
+                "PlayerList": [units[uid] for uid in user_team],
+                "EnemyList": [units[uid] for uid in enemy_team],
+            }
+            for user_team, enemy_team in matchups
         ]
-        # 定义响应处理器
 
         results_data = await self.query(
             query_data=all_requests,
@@ -149,7 +148,7 @@ class Query:
 
         # 生成最终结果
         results = []
-        for idx, (user_team, enemy_team) in enumerate(zip(user_ids, enemy_ids)):
+        for idx, (user_team, enemy_team) in enumerate(matchups):
             stats = results_stats[idx]
 
             if stats["win_count"] + stats["lose_count"] + stats["timeout_count"] > 0:
@@ -171,10 +170,6 @@ class Query:
                     timeout_count=stats["timeout_count"],
                 )
                 results.append(result)
-                logger.info(
-                    f"✓ 第 {idx+1} 组战斗完成: 胜{stats['win_count']}/负{stats['lose_count']}/超时{stats['timeout_count']} "
-                    f"胜率{result.win_rate:.1%}"
-                )
             else:
                 logger.warning(f"✗ 第 {idx+1} 组战斗全部失败")
 
